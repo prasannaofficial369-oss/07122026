@@ -10,26 +10,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
+    env:
+      ANDROID_HOME: ${{ runner.temp }}/android-sdk
+      ANDROID_PLATFORM: 34
+      JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+
     steps:
       - name: Checkout repository code
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Set up JDK 17 for Kotlin compilation
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
           cache: gradle
 
-      - name: Set up Android SDK
-        uses: actions/setup-android@v3
-        with:
-          api-level: 34
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
+      - name: Install Android SDK
+        run: |
+          chmod +x gradlew
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          mkdir -p $ANDROID_HOME/cmdline-tools/latest
+          cd $ANDROID_HOME/cmdline-tools/latest
+          curl -sL "https://dl.google.com/android/repository/commandlinetools-linux-11076738_latest.zip" -o cmdline-tools.zip
+          unzip -q cmdline-tools.zip
+          mkdir -p $ANDROID_HOME/platforms
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;${ANDROID_PLATFORM}"
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses
 
-      - name: Cache Gradle wrapper
+      - name: Cache Gradle
         uses: actions/cache@v4
         with:
           path: |
@@ -39,33 +50,23 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Grant permissions for Android SDK
-        if: runner.os == 'Linux'
-        run: |
-          chmod +x gradlew
-          chmod -R 777 ~/.android
-
-      - name: Accept Android licenses
-        if: runner.os == 'Linux'
-        run: |
-          yes | sdkmanager --licenses
-          ANDROID_SDK_ROOT=${{ env.ANDROID_SDK_ROOT }}
-
       - name: Build Debug APK
         working-directory: ./app
         run: |
-          ./gradlew assembleDebug --no-daemon --info 2>&1 | tail -50
+          ./gradlew assembleDebug --no-daemon 2>&1 | tail -30
+
+      - name: Verify APK exists
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ -f "$APK_PATH" ]; then
+            echo "APK successfully built: $(ls -lh "$APK_PATH")"
+          else
+            echo "::error ::APK not found at $APK_PATH"
+            exit 1
+          fi
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: UniversalSensorBridge-APK-debug
           path: app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Verify APK exists
-        run: |
-          if [ ! -f app/build/outputs/apk/debug/app-debug.apk ]; then
-            echo "::error ::APK file not found at expected path"
-            exit 1
-          fi
-          echo "APK successfully built: $(ls -lh app/build/outputs/apk/debug/app-debug.apk)"
